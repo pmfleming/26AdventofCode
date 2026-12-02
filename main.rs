@@ -1,11 +1,21 @@
+use dialoguer::Select;
 use std::{cmp::Reverse, collections::{BinaryHeap, HashMap}, error::Error, io::{self, IsTerminal, Read}};
 
-// Day 1: (Un)Common IDs Product
+type Solver = fn(&[u8]) -> Result<u128, Box<dyn Error>>;
+const SHED_INPUT: &str = "input.txt";
+const FARMLAND_INPUT: &str = "input-day2.txt";
+const MOST_COMMON_COUNT: usize = 3;
+const LEAST_COMMON_COUNT: usize = 3;
+const OPTIONS: &[(&str, &str, Solver)] = &[
+    ("Day 1 - Dusty Shed, Most common", SHED_INPUT, |input| common_ids_product(input, true, MOST_COMMON_COUNT)),
+    ("Day 1 - Dusty Shed, Least common", SHED_INPUT, |input| common_ids_product(input, false, LEAST_COMMON_COUNT)),
+    ("Day 2 - Fulminating Farmland, Current Waypoints", FARMLAND_INPUT, |input| robot_distance(input, false)),
+    ("Day 2 - Fulminating Farmland, Longest Waypoints", FARMLAND_INPUT, |input| robot_distance(input, true)),
+];
+
 fn common_ids_product(input: &[u8], most: bool, k: usize) -> Result<u128, Box<dyn Error>> {
     if k == 0 { return Err("k must be at least 1".into()); }
     let mut counts: HashMap<u64, usize> = HashMap::new();
-    // Split raw bytes on ASCII whitespace, parse each token into a u64 with digit/overflow
-    // checks (skipping UTF-8 validation), and tally occurrences in the frequency map.
     for tok in input.split(u8::is_ascii_whitespace).filter(|s| !s.is_empty()) {
         let id = tok.iter().try_fold(0u64, |acc, &b| {
             let d = b.wrapping_sub(b'0');
@@ -33,54 +43,44 @@ fn common_ids_product(input: &[u8], most: bool, k: usize) -> Result<u128, Box<dy
         .ok_or_else(|| "product exceeds u128::MAX".into())
 }
 
-// Day 2: Fulminating Farmland
-fn robot_distance(program: &[u8]) -> Result<u128, Box<dyn Error>> {
-    let waypoints = b"rvbgyo";
+fn robot_distance(program: &[u8], longest: bool) -> Result<u128, Box<dyn Error>> {
+    let waypoints = b"roygbv";
+    let lap = waypoints.len();
     let program = program.trim_ascii_end();
-    let mut last_offset = 0;
+    let (mut current, mut distance, mut last_offset) = (0, 0, 0);
     for &instruction in program {
-        let offset = waypoints.iter().position(|&color| color == instruction)
+        let next = waypoints.iter().position(|&color| color == instruction)
             .ok_or("invalid waypoint: expected r, o, y, g, b, or v")?;
-        last_offset = last_offset.max(offset);
+        if longest {
+            last_offset = last_offset.max((lap - next) % lap);
+        } else {
+            distance += ((next + lap - current - 1) % lap + 1) as u128;
+            current = next;
+        }
     }
-    // Greedy visits colors in backward order, using every repeat before moving on.
-    // Each change saves its backward gap from a full lap, totaling the final offset.
-    Ok(waypoints.len() as u128 * program.len() as u128 - last_offset as u128)
+    if longest {
+        // The backward gaps between greedy moves add up to the final offset from red.
+        distance = lap as u128 * program.len() as u128 - last_offset as u128;
+    }
+    Ok(distance)
 }
 
 fn main() -> Result<(), Box<dyn Error>> {
-    let args: Vec<_> = std::env::args().skip(1).collect();
-    let refs: Vec<_> = args.iter().map(String::as_str).collect();
-    let terminal = io::stdin().is_terminal();
-    let mut choice = String::new();
-    let (day, options, use_file) = match refs.as_slice() {
-        [] if terminal => {
-            eprint!("Choose 1 (ID product) or 2 (robot distance): ");
-            io::stdin().read_line(&mut choice)?;
-            (choice.trim(), &[][..], true)
-        }
-        ["--day", day, options @ ..] => (*day, options, terminal),
-        options => ("1", options, false),
-    };
-    let id_options = match (day, options) {
-        ("1", [] | ["most"]) => Some((true, 3)),
-        ("1", ["least"]) => Some((false, 3)),
-        ("1", [k] | ["most", k]) => Some((true, k.parse()?)),
-        ("1", ["least", k]) => Some((false, k.parse()?)),
-        ("2", []) => None,
-        _ => return Err("usage: [--day 1] [most|least] [k] or --day 2".into()),
-    };
-    let mut input = Vec::new();
-    if use_file {
-        let file = if day == "1" { "input.txt" } else { "input-day2.txt" };
-        input = std::fs::read(file)?;
-    } else {
-        io::stdin().lock().read_to_end(&mut input)?;
+    if std::env::args_os().len() > 1 {
+        return Err("this program takes no command-line arguments".into());
     }
-    let result = match id_options {
-        Some((most, k)) => common_ids_product(&input, most, k)?,
-        None => robot_distance(&input)?,
-    };
-    println!("{result}");
+    if !io::stdin().is_terminal() {
+        let mut input = Vec::new();
+        io::stdin().lock().read_to_end(&mut input)?;
+        println!("{}", common_ids_product(&input, true, MOST_COMMON_COUNT)?);
+        return Ok(());
+    }
+
+    let labels = OPTIONS.iter().map(|(label, ..)| label);
+    let menu = Select::new().with_prompt("Use ↑/↓ and Enter").items(labels).default(0);
+    if let Some(selected) = menu.interact_opt()? {
+        let (_, file, solve) = OPTIONS[selected];
+        println!("{}", solve(&std::fs::read(file)?)?);
+    }
     Ok(())
 }

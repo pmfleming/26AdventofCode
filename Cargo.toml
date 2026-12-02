@@ -6,3 +6,6 @@ edition = "2024"
 [[bin]]
 name = "advent-of-code"
 path = "main.rs"
+
+[dependencies]
+dialoguer = { version = "0.12", default-features = false }
