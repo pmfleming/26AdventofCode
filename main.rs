@@ -1,9 +1,10 @@
 use dialoguer::Select;
-use std::{cmp::Reverse, collections::{BinaryHeap, HashMap}, error::Error, io::{self, IsTerminal, Read}};
+use std::{cmp::Reverse, collections::{BinaryHeap, HashMap}, error::Error}; // io::{self, IsTerminal, Read}};
 
 type Solver = fn(&[u8]) -> Result<u128, Box<dyn Error>>;
 const SHED_INPUT: &str = "input.txt";
 const FARMLAND_INPUT: &str = "input-day2.txt";
+const SQUARES_INPUT: &str = "input-day3.txt";
 const MOST_COMMON_COUNT: usize = 3;
 const LEAST_COMMON_COUNT: usize = 3;
 const OPTIONS: &[(&str, &str, Solver)] = &[
@@ -11,6 +12,8 @@ const OPTIONS: &[(&str, &str, Solver)] = &[
     ("Day 1 - Dusty Shed, Least common", SHED_INPUT, |input| common_ids_product(input, false, LEAST_COMMON_COUNT)),
     ("Day 2 - Fulminating Farmland, Current Waypoints", FARMLAND_INPUT, |input| robot_distance(input, false)),
     ("Day 2 - Fulminating Farmland, Longest Waypoints", FARMLAND_INPUT, |input| robot_distance(input, true)),
+    ("Day 3 - Foggy Forest, Squares", SQUARES_INPUT, |input| count_squares(input, false)),
+    ("Day 3 - Foggy Forest, Squares (Rotated)", SQUARES_INPUT, |input| count_squares(input, true)),
 ];
 
 fn common_ids_product(input: &[u8], most: bool, k: usize) -> Result<u128, Box<dyn Error>> {
@@ -65,16 +68,48 @@ fn robot_distance(program: &[u8], longest: bool) -> Result<u128, Box<dyn Error>>
     Ok(distance)
 }
 
+fn count_squares(input: &[u8], rotated: bool) -> Result<u128, Box<dyn Error>> {
+    let mut width = None;
+    let mut grid = Vec::with_capacity(input.len());
+    let (mut trees, mut rows) = (Vec::new(), vec![0]);
+    for (y, line) in input.strip_suffix(b"\n").unwrap_or(input).split(|&b| b == b'\n').enumerate() {
+        let line = line.strip_suffix(b"\r").unwrap_or(line);
+        if *width.get_or_insert(line.len()) != line.len() {
+            return Err("expected a rectangular forest map".into());
+        }
+        let base = grid.len();
+        grid.extend_from_slice(line);
+        for (x, &b) in line.iter().enumerate() {
+            if b == b'#' { trees.push((x, y, base + x)); }
+        }
+        rows.push(trees.len());
+    }
+    let (height, width) = (rows.len() - 1, width.unwrap_or(0));
+
+    let mut squares = 0u64;
+    // Use the edge heading right from the topmost corner, breaking ties to the left.
+    for (i, &(x, y, a)) in trees[..rows[height.saturating_sub(1)]].iter().enumerate() {
+        let max_y = y + if rotated { x.min(height - 2 - y) } else { 0 };
+        for &(rx, ry, b) in &trees[i + 1..rows[max_y + 1]] {
+            if rx > x && ry + (rx - x) < height {
+                let step = (rx - x) * width - (ry - y);
+                squares += u64::from((grid[a + step] == b'#') & (grid[b + step] == b'#'));
+            }
+        }
+    }
+    Ok(u128::from(squares))
+}
+
 fn main() -> Result<(), Box<dyn Error>> {
     if std::env::args_os().len() > 1 {
         return Err("this program takes no command-line arguments".into());
     }
-    if !io::stdin().is_terminal() {
-        let mut input = Vec::new();
-        io::stdin().lock().read_to_end(&mut input)?;
-        println!("{}", common_ids_product(&input, true, MOST_COMMON_COUNT)?);
-        return Ok(());
-    }
+ //   if !io::stdin().is_terminal() {
+ //       let mut input = Vec::new();
+ //       io::stdin().lock().read_to_end(&mut input)?;
+ //       println!("{}", common_ids_product(&input, true, MOST_COMMON_COUNT)?);
+ //       return Ok(());
+ //   }
 
     let labels = OPTIONS.iter().map(|(label, ..)| label);
     let menu = Select::new().with_prompt("Use ↑/↓ and Enter").items(labels).default(0);
