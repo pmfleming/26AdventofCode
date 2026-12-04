@@ -5,6 +5,7 @@ type Solver = fn(&[u8]) -> Result<u128, Box<dyn Error>>;
 const SHED_INPUT: &str = "input.txt";
 const FARMLAND_INPUT: &str = "input-day2.txt";
 const SQUARES_INPUT: &str = "input-day3.txt";
+const BARCODE_INPUT: &str = "input-day4.txt";
 const MOST_COMMON_COUNT: usize = 3;
 const LEAST_COMMON_COUNT: usize = 3;
 const OPTIONS: &[(&str, &str, Solver)] = &[
@@ -14,6 +15,8 @@ const OPTIONS: &[(&str, &str, Solver)] = &[
     ("Day 2 - Fulminating Farmland, Longest Waypoints", FARMLAND_INPUT, |input| robot_distance(input, true)),
     ("Day 3 - Foggy Forest, Squares", SQUARES_INPUT, |input| count_squares(input, false)),
     ("Day 3 - Foggy Forest, Squares (Rotated)", SQUARES_INPUT, |input| count_squares(input, true)),
+    ("Day 4 - Perilous Pier, Printer Instructions", BARCODE_INPUT, |input| barcode_instructions(input, false)),
+    ("Day 4 - Perilous Pier, Printer Instructions (Giant Barcode)", BARCODE_INPUT, |input| barcode_instructions(input, true)),
 ];
 
 fn common_ids_product(input: &[u8], most: bool, k: usize) -> Result<u128, Box<dyn Error>> {
@@ -98,6 +101,26 @@ fn count_squares(input: &[u8], rotated: bool) -> Result<u128, Box<dyn Error>> {
         }
     }
     Ok(u128::from(squares))
+}
+
+fn barcode_instructions(input: &[u8], joined: bool) -> Result<u128, Box<dyn Error>> {
+    let shortest = |barcode: &[u8]| {
+        (1..barcode.len()).find(|&period| {
+            // Readable colors at the same offset in each repeat must agree.
+            (0..period.min(barcode.len() - period)).all(|offset| {
+                let mut colors = barcode[offset..].iter().step_by(period).filter(|&&color| color != b'?');
+                colors.next().is_none_or(|first| colors.all(|color| color == first))
+            })
+        }).unwrap_or(barcode.len())
+    };
+    let total = if joined {
+        let mut barcode = input.to_vec();
+        barcode.retain(|color| !color.is_ascii_whitespace());
+        shortest(&barcode)
+    } else {
+        input.split(u8::is_ascii_whitespace).map(shortest).sum()
+    };
+    Ok(total as u128)
 }
 
 fn main() -> Result<(), Box<dyn Error>> {
