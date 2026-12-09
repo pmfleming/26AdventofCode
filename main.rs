@@ -1,26 +1,31 @@
 use dialoguer::Select;
 use std::{cmp::Reverse, collections::{BinaryHeap, HashMap, HashSet}, error::Error}; // io::{self, IsTerminal, Read}};
 
-type Solver = fn(&[u8]) -> Result<u128, Box<dyn Error>>;
+type Solver = fn(&[u8]) -> Result<String, Box<dyn Error>>;
 const SHED_INPUT: &str = "input.txt";
 const FARMLAND_INPUT: &str = "input-day2.txt";
 const SQUARES_INPUT: &str = "input-day3.txt";
 const BARCODE_INPUT: &str = "input-day4.txt";
 const MICROWAVE_INPUT: &str = "input-day5.txt";
+const AIRFIELD_INPUT: &str = "input-day6.txt";
 const MOST_COMMON_COUNT: usize = 3;
 const LEAST_COMMON_COUNT: usize = 3;
 const MICROWAVE_PRESSES: usize = 3;
+const AIRFIELD_ANCHORS: [(i64, i64); 3] = [(47, 30), (29, 59), (56, 35)];
+const AIRFIELD_TARGET: usize = 2026;
 const OPTIONS: &[(&str, &str, Solver)] = &[
-    ("Day 1 - Dusty Shed, Most common", SHED_INPUT, |input| common_ids_product(input, true, MOST_COMMON_COUNT)),
-    ("Day 1 - Dusty Shed, Least common", SHED_INPUT, |input| common_ids_product(input, false, LEAST_COMMON_COUNT)),
-    ("Day 2 - Fulminating Farmland, Current Waypoints", FARMLAND_INPUT, |input| robot_distance(input, false)),
-    ("Day 2 - Fulminating Farmland, Longest Waypoints", FARMLAND_INPUT, |input| robot_distance(input, true)),
-    ("Day 3 - Foggy Forest, Squares", SQUARES_INPUT, |input| count_squares(input, false)),
-    ("Day 3 - Foggy Forest, Squares (Rotated)", SQUARES_INPUT, |input| count_squares(input, true)),
-    ("Day 4 - Perilous Pier, Printer Instructions", BARCODE_INPUT, |input| barcode_instructions(input, false)),
-    ("Day 4 - Perilous Pier, Printer Instructions (Giant Barcode)", BARCODE_INPUT, |input| barcode_instructions(input, true)),
-    ("Day 5 - Rhythmic Factory, Reachable Sum", MICROWAVE_INPUT, |input| microwave_sum(input, Some(MICROWAVE_PRESSES))),
-    ("Day 5 - Rhythmic Factory, Reachable Sum (Unlimited)", MICROWAVE_INPUT, |input| microwave_sum(input, None)),
+    ("Day 1 - Dusty Shed, Most common", SHED_INPUT, |input| Ok(common_ids_product(input, true, MOST_COMMON_COUNT)?.to_string())),
+    ("Day 1 - Dusty Shed, Least common", SHED_INPUT, |input| Ok(common_ids_product(input, false, LEAST_COMMON_COUNT)?.to_string())),
+    ("Day 2 - Fulminating Farmland, Current Waypoints", FARMLAND_INPUT, |input| Ok(robot_distance(input, false)?.to_string())),
+    ("Day 2 - Fulminating Farmland, Longest Waypoints", FARMLAND_INPUT, |input| Ok(robot_distance(input, true)?.to_string())),
+    ("Day 3 - Foggy Forest, Squares", SQUARES_INPUT, |input| Ok(count_squares(input, false)?.to_string())),
+    ("Day 3 - Foggy Forest, Squares (Rotated)", SQUARES_INPUT, |input| Ok(count_squares(input, true)?.to_string())),
+    ("Day 4 - Perilous Pier, Printer Instructions", BARCODE_INPUT, |input| Ok(barcode_instructions(input, false)?.to_string())),
+    ("Day 4 - Perilous Pier, Printer Instructions (Giant Barcode)", BARCODE_INPUT, |input| Ok(barcode_instructions(input, true)?.to_string())),
+    ("Day 5 - Rhythmic Factory, Reachable Sum", MICROWAVE_INPUT, |input| Ok(microwave_sum(input, Some(MICROWAVE_PRESSES))?.to_string())),
+    ("Day 5 - Rhythmic Factory, Reachable Sum (Unlimited)", MICROWAVE_INPUT, |input| Ok(microwave_sum(input, None)?.to_string())),
+    ("Day 6 - Obscured Airfield, Center Light", AIRFIELD_INPUT, |input| airfield(input, None)),
+    ("Day 6 - Obscured Airfield, Light Coordinates", AIRFIELD_INPUT, |input| airfield(input, Some((AIRFIELD_ANCHORS, AIRFIELD_TARGET)))),
 ];
 
 fn common_ids_product(input: &[u8], most: bool, k: usize) -> Result<u128, Box<dyn Error>> {
@@ -187,6 +192,64 @@ fn microwave_sum(input: &[u8], max_presses: Option<usize>) -> Result<u128, Box<d
     }
     visited.into_iter().try_fold(0u128, |sum, v| sum.checked_add(v))
         .ok_or_else(|| "sum exceeds u128::MAX".into())
+}
+
+fn airfield(input: &[u8], target: Option<([(i64, i64); 3], usize)>) -> Result<String, Box<dyn Error>> {
+    let mut adj = Vec::<([usize; 4], usize)>::new();
+    for line in std::str::from_utf8(input)?.split_ascii_whitespace() {
+        let (a, rest) = line.split_once('-').filter(|(_, r)| !r.is_empty()).ok_or("invalid light connections")?;
+        let u: usize = a.parse()?;
+        for b in rest.split_terminator(',') {
+            let v: usize = b.parse()?;
+            if adj.len() <= u.max(v) { adj.resize(u.max(v) + 1, ([0; 4], 0)); }
+            for (x, y) in [(u, v), (v, u)] {
+                let (ns, d) = &mut adj[x];
+                if !ns[..*d].contains(&y) {
+                    if *d == 4 { return Err("light has more than 4 wires".into()); }
+                    ns[*d] = y; *d += 1;
+                }
+            }
+        }
+    }
+
+    let bfs = |start: usize| {
+        let (mut dist, mut q, mut i) = (vec![-1i64; adj.len()], Vec::with_capacity(adj.len()), 0);
+        dist[start] = 0;
+        q.push(start);
+        while let Some(&u) = q.get(i) {
+            i += 1;
+            for &v in &adj[u].0[..adj[u].1] {
+                if dist[v] < 0 { dist[v] = dist[u] + 1; q.push(v); }
+            }
+        }
+        dist
+    };
+
+    let mut corners = adj.iter().enumerate().filter_map(|(light, &(_, degree))| (degree == 2).then_some(light));
+    let first = corners.next().ok_or("expected an airfield corner")?;
+    let d1 = bfs(first);
+    let second = corners.filter(|&light| d1[light] > 0)
+        .min_by_key(|&light| d1[light]).ok_or("expected an adjacent airfield corner")?;
+    let (d2, span) = (bfs(second), d1[second]);
+    let Some((anchors, goal)) = target else {
+        let c = (0..adj.len()).find(|&u| d1[u] == span && d2[u] == span)
+            .ok_or("expected a single center light")?;
+        return Ok(c.to_string());
+    };
+
+    let locate = |u: usize| -> Result<(i64, i64), Box<dyn Error>> {
+        let &a = d1.get(u).filter(|&&d| d >= 0).ok_or("light missing from airfield")?;
+        // Distances from (0, 0) and (span, 0) are x + y and span - x + y.
+        let x = (span + a - d2[u]) / 2;
+        Ok((x, a - x))
+    };
+    let ((bx, by), p2, p3, pt) = (locate(1)?, locate(2)?, locate(3)?, locate(goal)?);
+    let apply = |(x, y), (a, b, c, d)| (anchors[0].0 + a * (x - bx) + b * (y - by), anchors[0].1 + c * (x - bx) + d * (y - by));
+    [(1, 0, 0, 1), (1, 0, 0, -1), (-1, 0, 0, 1), (-1, 0, 0, -1), (0, 1, 1, 0), (0, 1, -1, 0), (0, -1, 1, 0), (0, -1, -1, 0)]
+        .into_iter()
+        .find(|&m| apply(p2, m) == anchors[1] && apply(p3, m) == anchors[2])
+        .map(|m| { let (x, y) = apply(pt, m); format!("{x},{y}") })
+        .ok_or_else(|| "no airfield orientation matches the anchor lights".into())
 }
 
 fn main() -> Result<(), Box<dyn Error>> {
