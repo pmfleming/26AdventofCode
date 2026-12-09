@@ -1,13 +1,15 @@
 use dialoguer::Select;
-use std::{cmp::Reverse, collections::{BinaryHeap, HashMap}, error::Error}; // io::{self, IsTerminal, Read}};
+use std::{cmp::Reverse, collections::{BinaryHeap, HashMap, HashSet}, error::Error}; // io::{self, IsTerminal, Read}};
 
 type Solver = fn(&[u8]) -> Result<u128, Box<dyn Error>>;
 const SHED_INPUT: &str = "input.txt";
 const FARMLAND_INPUT: &str = "input-day2.txt";
 const SQUARES_INPUT: &str = "input-day3.txt";
 const BARCODE_INPUT: &str = "input-day4.txt";
+const MICROWAVE_INPUT: &str = "input-day5.txt";
 const MOST_COMMON_COUNT: usize = 3;
 const LEAST_COMMON_COUNT: usize = 3;
+const MICROWAVE_PRESSES: usize = 3;
 const OPTIONS: &[(&str, &str, Solver)] = &[
     ("Day 1 - Dusty Shed, Most common", SHED_INPUT, |input| common_ids_product(input, true, MOST_COMMON_COUNT)),
     ("Day 1 - Dusty Shed, Least common", SHED_INPUT, |input| common_ids_product(input, false, LEAST_COMMON_COUNT)),
@@ -17,6 +19,8 @@ const OPTIONS: &[(&str, &str, Solver)] = &[
     ("Day 3 - Foggy Forest, Squares (Rotated)", SQUARES_INPUT, |input| count_squares(input, true)),
     ("Day 4 - Perilous Pier, Printer Instructions", BARCODE_INPUT, |input| barcode_instructions(input, false)),
     ("Day 4 - Perilous Pier, Printer Instructions (Giant Barcode)", BARCODE_INPUT, |input| barcode_instructions(input, true)),
+    ("Day 5 - Rhythmic Factory, Reachable Sum", MICROWAVE_INPUT, |input| microwave_sum(input, Some(MICROWAVE_PRESSES))),
+    ("Day 5 - Rhythmic Factory, Reachable Sum (Unlimited)", MICROWAVE_INPUT, |input| microwave_sum(input, None)),
 ];
 
 fn common_ids_product(input: &[u8], most: bool, k: usize) -> Result<u128, Box<dyn Error>> {
@@ -121,6 +125,68 @@ fn barcode_instructions(input: &[u8], joined: bool) -> Result<u128, Box<dyn Erro
         input.split(u8::is_ascii_whitespace).map(shortest).sum()
     };
     Ok(total as u128)
+}
+
+fn microwave_sum(input: &[u8], max_presses: Option<usize>) -> Result<u128, Box<dyn Error>> {
+    #[derive(Clone, Copy)]
+    enum Button<'a> { Append(u128, u128), Mul(u128), Div(u128), Replace(&'a str, &'a str), Oct, Bksp }
+
+    let parse_digits = |s: &str| -> Result<u128, Box<dyn Error>> {
+        if s.is_empty() || !s.bytes().all(|b| b.is_ascii_digit()) {
+            return Err(format!("invalid number in button: {s}").into());
+        }
+        Ok(s.parse()?)
+    };
+
+    let mut buttons = Vec::new();
+    for tok in std::str::from_utf8(input)?.split_whitespace() {
+        let inner = tok.strip_prefix('[').and_then(|s| s.strip_suffix(']')).ok_or("invalid button")?;
+        let button = if inner == "oct" {
+            Button::Oct
+        } else if inner == "bksp" {
+            Button::Bksp
+        } else if let Some(a) = inner.strip_prefix('*') {
+            Button::Mul(parse_digits(a)?)
+        } else if let Some(a) = inner.strip_prefix('/') {
+            let n = parse_digits(a)?;
+            if n == 0 { return Err("division by zero button".into()); }
+            Button::Div(n)
+        } else if let Some((a, b)) = inner.split_once("->") {
+            parse_digits(a)?;
+            parse_digits(b)?;
+            Button::Replace(a, b)
+        } else {
+            let pow10 = 10u128.checked_pow(inner.len() as u32).ok_or("button value too large")?;
+            Button::Append(parse_digits(inner)?, pow10)
+        };
+        buttons.push(button);
+    }
+
+    let mut visited = HashSet::from([0u128]);
+    let mut frontier = vec![0u128];
+    for _ in 0..max_presses.unwrap_or(usize::MAX) {
+        if frontier.is_empty() { break; }
+        let mut next = Vec::new();
+        for &v in &frontier {
+            for &button in &buttons {
+                let result = (|| Ok::<_, Box<dyn Error>>(match button {
+                    Button::Append(a, pow10) => v.checked_mul(pow10).and_then(|x| x.checked_add(a)).ok_or("overflow")?,
+                    Button::Mul(a) => v.checked_mul(a).ok_or("overflow")?,
+                    Button::Div(a) => v / a,
+                    Button::Replace(a, b) => v.to_string().replace(a, b).parse()?,
+                    Button::Oct => format!("{v:o}").parse()?,
+                    Button::Bksp => v / 10,
+                }))();
+                // In unlimited mode, any result over four digits leaves v unchanged.
+                if max_presses.is_none() && !matches!(result, Ok(0..=9_999)) { continue; }
+                let nv = result?;
+                if visited.insert(nv) { next.push(nv); }
+            }
+        }
+        frontier = next;
+    }
+    visited.into_iter().try_fold(0u128, |sum, v| sum.checked_add(v))
+        .ok_or_else(|| "sum exceeds u128::MAX".into())
 }
 
 fn main() -> Result<(), Box<dyn Error>> {
