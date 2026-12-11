@@ -1,34 +1,50 @@
 use dialoguer::Select;
-use std::{cmp::Reverse, collections::{BinaryHeap, HashMap, HashSet}, error::Error}; // io::{self, IsTerminal, Read}};
+use std::{cmp::Reverse, collections::{BinaryHeap, HashMap, HashSet}, error::Error, fmt}; // io::{self, IsTerminal, Read}};
 
-type Solver = fn(&[u8]) -> Result<String, Box<dyn Error>>;
+enum Answer { Num(u128), Coord(i64, i64) }
+
+impl fmt::Display for Answer {
+    fn fmt(&self, f: &mut fmt::Formatter<'_>) -> fmt::Result {
+        match *self {
+            Self::Num(n) => write!(f, "{n}"),
+            Self::Coord(x, y) => write!(f, "{x},{y}"),
+        }
+    }
+}
+
+type Solver = fn(&[u8]) -> Result<Answer, Box<dyn Error>>;
 const SHED_INPUT: &str = "input.txt";
 const FARMLAND_INPUT: &str = "input-day2.txt";
 const SQUARES_INPUT: &str = "input-day3.txt";
 const BARCODE_INPUT: &str = "input-day4.txt";
 const MICROWAVE_INPUT: &str = "input-day5.txt";
 const AIRFIELD_INPUT: &str = "input-day6.txt";
+const LAVA_INPUT: &str = "input-day7.txt";
 const MOST_COMMON_COUNT: usize = 3;
 const LEAST_COMMON_COUNT: usize = 3;
 const MICROWAVE_PRESSES: usize = 3;
 const AIRFIELD_ANCHORS: [(i64, i64); 3] = [(47, 30), (29, 59), (56, 35)];
 const AIRFIELD_TARGET: usize = 2026;
+const SHOVEL_TARGET: &str = "SHOVEL";
+const X_TARGET: &str = "X";
 const OPTIONS: &[(&str, &str, Solver)] = &[
-    ("Day 1 - Dusty Shed, Most common", SHED_INPUT, |input| Ok(common_ids_product(input, true, MOST_COMMON_COUNT)?.to_string())),
-    ("Day 1 - Dusty Shed, Least common", SHED_INPUT, |input| Ok(common_ids_product(input, false, LEAST_COMMON_COUNT)?.to_string())),
-    ("Day 2 - Fulminating Farmland, Current Waypoints", FARMLAND_INPUT, |input| Ok(robot_distance(input, false)?.to_string())),
-    ("Day 2 - Fulminating Farmland, Longest Waypoints", FARMLAND_INPUT, |input| Ok(robot_distance(input, true)?.to_string())),
-    ("Day 3 - Foggy Forest, Squares", SQUARES_INPUT, |input| Ok(count_squares(input, false)?.to_string())),
-    ("Day 3 - Foggy Forest, Squares (Rotated)", SQUARES_INPUT, |input| Ok(count_squares(input, true)?.to_string())),
-    ("Day 4 - Perilous Pier, Printer Instructions", BARCODE_INPUT, |input| Ok(barcode_instructions(input, false)?.to_string())),
-    ("Day 4 - Perilous Pier, Printer Instructions (Giant Barcode)", BARCODE_INPUT, |input| Ok(barcode_instructions(input, true)?.to_string())),
-    ("Day 5 - Rhythmic Factory, Reachable Sum", MICROWAVE_INPUT, |input| Ok(microwave_sum(input, Some(MICROWAVE_PRESSES))?.to_string())),
-    ("Day 5 - Rhythmic Factory, Reachable Sum (Unlimited)", MICROWAVE_INPUT, |input| Ok(microwave_sum(input, None)?.to_string())),
+    ("Day 1 - Dusty Shed, Most common", SHED_INPUT, |input| common_ids_product(input, true, MOST_COMMON_COUNT)),
+    ("Day 1 - Dusty Shed, Least common", SHED_INPUT, |input| common_ids_product(input, false, LEAST_COMMON_COUNT)),
+    ("Day 2 - Fulminating Farmland, Current Waypoints", FARMLAND_INPUT, |input| robot_distance(input, false)),
+    ("Day 2 - Fulminating Farmland, Longest Waypoints", FARMLAND_INPUT, |input| robot_distance(input, true)),
+    ("Day 3 - Foggy Forest, Squares", SQUARES_INPUT, |input| count_squares(input, false)),
+    ("Day 3 - Foggy Forest, Squares (Rotated)", SQUARES_INPUT, |input| count_squares(input, true)),
+    ("Day 4 - Perilous Pier, Printer Instructions", BARCODE_INPUT, |input| barcode_instructions(input, false)),
+    ("Day 4 - Perilous Pier, Printer Instructions (Giant Barcode)", BARCODE_INPUT, |input| barcode_instructions(input, true)),
+    ("Day 5 - Rhythmic Factory, Reachable Sum", MICROWAVE_INPUT, |input| microwave_sum(input, Some(MICROWAVE_PRESSES))),
+    ("Day 5 - Rhythmic Factory, Reachable Sum (Unlimited)", MICROWAVE_INPUT, |input| microwave_sum(input, None)),
     ("Day 6 - Obscured Airfield, Center Light", AIRFIELD_INPUT, |input| airfield(input, None)),
     ("Day 6 - Obscured Airfield, Light Coordinates", AIRFIELD_INPUT, |input| airfield(input, Some((AIRFIELD_ANCHORS, AIRFIELD_TARGET)))),
+    ("Day 7 - Lava Flows, Shovel Coordinates", LAVA_INPUT, |input| lava_location(input, SHOVEL_TARGET)),
+    ("Day 7 - Lava Flows, X Coordinates", LAVA_INPUT, |input| lava_location(input, X_TARGET)),
 ];
 
-fn common_ids_product(input: &[u8], most: bool, k: usize) -> Result<u128, Box<dyn Error>> {
+fn common_ids_product(input: &[u8], most: bool, k: usize) -> Result<Answer, Box<dyn Error>> {
     if k == 0 { return Err("k must be at least 1".into()); }
     let mut counts: HashMap<u64, usize> = HashMap::new();
     for tok in input.split(u8::is_ascii_whitespace).filter(|s| !s.is_empty()) {
@@ -52,13 +68,14 @@ fn common_ids_product(input: &[u8], most: bool, k: usize) -> Result<u128, Box<dy
     if heap.len() < k {
         return Err(format!("expected {k} distinct IDs, found {}", heap.len()).into());
     }
-    if heap.iter().any(|&Reverse((_, Reverse(id)))| id == 0) { return Ok(0); }
+    if heap.iter().any(|&Reverse((_, Reverse(id)))| id == 0) { return Ok(Answer::Num(0)); }
     heap.into_iter()
         .try_fold(1u128, |p, Reverse((_, Reverse(id)))| p.checked_mul(u128::from(id)))
+        .map(Answer::Num)
         .ok_or_else(|| "product exceeds u128::MAX".into())
 }
 
-fn robot_distance(program: &[u8], longest: bool) -> Result<u128, Box<dyn Error>> {
+fn robot_distance(program: &[u8], longest: bool) -> Result<Answer, Box<dyn Error>> {
     let waypoints = b"roygbv";
     let lap = waypoints.len();
     let program = program.trim_ascii_end();
@@ -77,10 +94,10 @@ fn robot_distance(program: &[u8], longest: bool) -> Result<u128, Box<dyn Error>>
         // The backward gaps between greedy moves add up to the final offset from red.
         distance = lap as u128 * program.len() as u128 - last_offset as u128;
     }
-    Ok(distance)
+    Ok(Answer::Num(distance))
 }
 
-fn count_squares(input: &[u8], rotated: bool) -> Result<u128, Box<dyn Error>> {
+fn count_squares(input: &[u8], rotated: bool) -> Result<Answer, Box<dyn Error>> {
     let mut width = None;
     let mut grid = Vec::with_capacity(input.len());
     let (mut trees, mut rows) = (Vec::new(), vec![0]);
@@ -109,10 +126,10 @@ fn count_squares(input: &[u8], rotated: bool) -> Result<u128, Box<dyn Error>> {
             }
         }
     }
-    Ok(u128::from(squares))
+    Ok(Answer::Num(u128::from(squares)))
 }
 
-fn barcode_instructions(input: &[u8], joined: bool) -> Result<u128, Box<dyn Error>> {
+fn barcode_instructions(input: &[u8], joined: bool) -> Result<Answer, Box<dyn Error>> {
     let shortest = |barcode: &[u8]| {
         (1..barcode.len()).find(|&period| {
             // Readable colors at the same offset in each repeat must agree.
@@ -129,10 +146,10 @@ fn barcode_instructions(input: &[u8], joined: bool) -> Result<u128, Box<dyn Erro
     } else {
         input.split(u8::is_ascii_whitespace).map(shortest).sum()
     };
-    Ok(total as u128)
+    Ok(Answer::Num(total as u128))
 }
 
-fn microwave_sum(input: &[u8], max_presses: Option<usize>) -> Result<u128, Box<dyn Error>> {
+fn microwave_sum(input: &[u8], max_presses: Option<usize>) -> Result<Answer, Box<dyn Error>> {
     #[derive(Clone, Copy)]
     enum Button<'a> { Append(u128, u128), Mul(u128), Div(u128), Replace(&'a str, &'a str), Oct, Bksp }
 
@@ -191,10 +208,11 @@ fn microwave_sum(input: &[u8], max_presses: Option<usize>) -> Result<u128, Box<d
         frontier = next;
     }
     visited.into_iter().try_fold(0u128, |sum, v| sum.checked_add(v))
+        .map(Answer::Num)
         .ok_or_else(|| "sum exceeds u128::MAX".into())
 }
 
-fn airfield(input: &[u8], target: Option<([(i64, i64); 3], usize)>) -> Result<String, Box<dyn Error>> {
+fn airfield(input: &[u8], target: Option<([(i64, i64); 3], usize)>) -> Result<Answer, Box<dyn Error>> {
     let mut adj = Vec::<([usize; 4], usize)>::new();
     for line in std::str::from_utf8(input)?.split_ascii_whitespace() {
         let (a, rest) = line.split_once('-').filter(|(_, r)| !r.is_empty()).ok_or("invalid light connections")?;
@@ -234,7 +252,7 @@ fn airfield(input: &[u8], target: Option<([(i64, i64); 3], usize)>) -> Result<St
     let Some((anchors, goal)) = target else {
         let c = (0..adj.len()).find(|&u| d1[u] == span && d2[u] == span)
             .ok_or("expected a single center light")?;
-        return Ok(c.to_string());
+        return Ok(Answer::Num(c as u128));
     };
 
     let locate = |u: usize| -> Result<(i64, i64), Box<dyn Error>> {
@@ -248,8 +266,67 @@ fn airfield(input: &[u8], target: Option<([(i64, i64); 3], usize)>) -> Result<St
     [(1, 0, 0, 1), (1, 0, 0, -1), (-1, 0, 0, 1), (-1, 0, 0, -1), (0, 1, 1, 0), (0, 1, -1, 0), (0, -1, 1, 0), (0, -1, -1, 0)]
         .into_iter()
         .find(|&m| apply(p2, m) == anchors[1] && apply(p3, m) == anchors[2])
-        .map(|m| { let (x, y) = apply(pt, m); format!("{x},{y}") })
+        .map(|m| { let (x, y) = apply(pt, m); Answer::Coord(x, y) })
         .ok_or_else(|| "no airfield orientation matches the anchor lights".into())
+}
+
+fn lava_location(input: &[u8], target: &str) -> Result<Answer, Box<dyn Error>> {
+    let pair = |s: &str| -> Result<(f64, f64), Box<dyn Error>> {
+        let (x, y) = s.split_once(',').ok_or("invalid coordinates")?;
+        Ok((x.parse::<i64>()? as f64, y.parse::<i64>()? as f64))
+    };
+    let cap = input.len() / 20;
+    let (mut ids, mut pivots, mut pool) = (HashMap::with_capacity(cap), Vec::with_capacity(cap), Vec::with_capacity(cap * 4));
+    let (mut row, mut next) = (Vec::new(), Vec::new());
+
+    for line in std::str::from_utf8(input)?.lines().filter(|l| !l.trim().is_empty()) {
+        let mut it = line.split_ascii_whitespace();
+        let mut add = |row: &mut Vec<(usize, f64)>, s, w| {
+            let c = if s == target { usize::MAX } else {
+                let n = ids.len();
+                *ids.entry(s).or_insert_with(|| { pivots.push(None); n })
+            };
+            if let Some(e) = row.iter_mut().find(|e| e.0 == c) { e.1 += w; } else { row.push((c, w)); }
+        };
+        row.clear();
+        let (mut rx, mut ry) = match [(); 7].map(|_| it.next()) {
+            [Some(n), Some("is"), Some("at"), Some(xy), None, ..] => { add(&mut row, n, 1.0); pair(xy)? }
+            [Some(n), Some("is"), Some(d), Some("from"), Some(a), None, ..] => { add(&mut row, n, 1.0); add(&mut row, a, -1.0); pair(d)? }
+            [Some(n), Some("is"), Some("between"), Some(a), Some("and"), Some(b), None] => { add(&mut row, n, 2.0); add(&mut row, a, -1.0); add(&mut row, b, -1.0); (0.0, 0.0) }
+            _ => return Err(format!("invalid location instruction: {line}").into()),
+        };
+        row.retain(|e| e.1 != 0.0);
+        row.sort_unstable_by_key(|e| e.0);
+
+        while let Some(&(c, v)) = row.first() {
+            if c == usize::MAX {
+                let (x, y) = (rx / v, ry / v);
+                if (x - x.round()).abs() > 1e-6 || (y - y.round()).abs() > 1e-6 {
+                    return Err(format!("non-integer coordinates for {target}").into());
+                }
+                return Ok(Answer::Coord(x.round() as i64, y.round() as i64));
+            }
+            let Some((s, e, px, py)) = pivots[c] else {
+                let s = pool.len();
+                pool.extend(row[1..].iter().map(|&(k, w)| (k, w / v)));
+                pivots[c] = Some((s, pool.len(), rx / v, ry / v));
+                break;
+            };
+            (rx, ry) = (rx - v * px, ry - v * py);
+            next.clear();
+            let (mut a, mut b) = (&row[1..], &pool[s..e]);
+            while let (Some(&(ci, x)), Some(&(cj, y))) = (a.first(), b.first()) {
+                let (k, w) = if ci < cj { a = &a[1..]; (ci, x) }
+                    else if cj < ci { b = &b[1..]; (cj, -v * y) }
+                    else { a = &a[1..]; b = &b[1..]; (ci, x - v * y) };
+                if w.abs() > 1e-9 { next.push((k, w)); }
+            }
+            next.extend_from_slice(a);
+            next.extend(b.iter().map(|&(k, y)| (k, -v * y)).filter(|&(_, w)| w.abs() > 1e-9));
+            std::mem::swap(&mut row, &mut next);
+        }
+    }
+    Err(format!("could not locate {target}").into())
 }
 
 fn main() -> Result<(), Box<dyn Error>> {
