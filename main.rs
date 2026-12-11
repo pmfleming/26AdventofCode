@@ -1,13 +1,14 @@
 use dialoguer::Select;
 use std::{cmp::Reverse, collections::{BinaryHeap, HashMap, HashSet}, error::Error, fmt}; // io::{self, IsTerminal, Read}};
 
-enum Answer { Num(u128), Coord(i64, i64) }
+enum Answer { Num(u128), Coord(i64, i64), Text(String) }
 
 impl fmt::Display for Answer {
     fn fmt(&self, f: &mut fmt::Formatter<'_>) -> fmt::Result {
-        match *self {
+        match self {
             Self::Num(n) => write!(f, "{n}"),
             Self::Coord(x, y) => write!(f, "{x},{y}"),
+            Self::Text(s) => f.write_str(s),
         }
     }
 }
@@ -20,6 +21,7 @@ const BARCODE_INPUT: &str = "input-day4.txt";
 const MICROWAVE_INPUT: &str = "input-day5.txt";
 const AIRFIELD_INPUT: &str = "input-day6.txt";
 const LAVA_INPUT: &str = "input-day7.txt";
+const WORD_PASS_INPUT: &str = "input-day8.txt";
 const MOST_COMMON_COUNT: usize = 3;
 const LEAST_COMMON_COUNT: usize = 3;
 const MICROWAVE_PRESSES: usize = 3;
@@ -27,6 +29,7 @@ const AIRFIELD_ANCHORS: [(i64, i64); 3] = [(47, 30), (29, 59), (56, 35)];
 const AIRFIELD_TARGET: usize = 2026;
 const SHOVEL_TARGET: &str = "SHOVEL";
 const X_TARGET: &str = "X";
+const WORD_PASS_OFFSET: u128 = 100_000_000_000_000;
 const OPTIONS: &[(&str, &str, Solver)] = &[
     ("Day 1 - Dusty Shed, Most common", SHED_INPUT, |input| common_ids_product(input, true, MOST_COMMON_COUNT)),
     ("Day 1 - Dusty Shed, Least common", SHED_INPUT, |input| common_ids_product(input, false, LEAST_COMMON_COUNT)),
@@ -42,6 +45,8 @@ const OPTIONS: &[(&str, &str, Solver)] = &[
     ("Day 6 - Obscured Airfield, Light Coordinates", AIRFIELD_INPUT, |input| airfield(input, Some((AIRFIELD_ANCHORS, AIRFIELD_TARGET)))),
     ("Day 7 - Lava Flows, Shovel Coordinates", LAVA_INPUT, |input| lava_location(input, SHOVEL_TARGET)),
     ("Day 7 - Lava Flows, X Coordinates", LAVA_INPUT, |input| lava_location(input, X_TARGET)),
+    ("Day 8 - Word Pass, Password", WORD_PASS_INPUT, |input| word_pass(input, 0)),
+    ("Day 8 - Word Pass, Password (Offset)", WORD_PASS_INPUT, |input| word_pass(input, WORD_PASS_OFFSET)),
 ];
 
 fn common_ids_product(input: &[u8], most: bool, k: usize) -> Result<Answer, Box<dyn Error>> {
@@ -327,6 +332,32 @@ fn lava_location(input: &[u8], target: &str) -> Result<Answer, Box<dyn Error>> {
         }
     }
     Err(format!("could not locate {target}").into())
+}
+
+fn word_pass(input: &[u8], offset: u128) -> Result<Answer, Box<dyn Error>> {
+    let (mut seed, mut start, mut len) = (None, None, None);
+    for line in std::str::from_utf8(input)?.lines().filter(|l| !l.trim().is_empty()) {
+        let (k, v) = line.split_once(':').ok_or("invalid word pass parameter")?;
+        match k.trim() {
+            "Seed" => seed = Some(v.trim().as_bytes()),
+            "Password start" => start = Some(v.trim().parse::<u128>()?),
+            "Password length" => len = Some(v.trim().parse::<usize>()?),
+            _ => return Err(format!("unknown parameter: {k}").into()),
+        }
+    }
+    let (seed, start, len) = (seed.ok_or("missing Seed")?, start.ok_or("missing Password start")?, len.ok_or("missing Password length")?);
+    if seed.len() < 2 || start == 0 { return Err("invalid seed or start".into()); }
+    let base = seed.len() as u128;
+    let out = (0..len as u128).map(|j| {
+        let mut i = start + offset - 1 + j;
+        while i >= base {
+            let d = i - base;
+            let n = (8 * d + 1).isqrt().div_ceil(2);
+            i = 2 * n - 2 - (d - n * (n - 1) / 2);
+        }
+        seed[i as usize] as char
+    }).collect();
+    Ok(Answer::Text(out))
 }
 
 fn main() -> Result<(), Box<dyn Error>> {
