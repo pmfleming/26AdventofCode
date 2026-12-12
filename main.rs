@@ -22,6 +22,7 @@ const MICROWAVE_INPUT: &str = "input-day5.txt";
 const AIRFIELD_INPUT: &str = "input-day6.txt";
 const LAVA_INPUT: &str = "input-day7.txt";
 const WORD_PASS_INPUT: &str = "input-day8.txt";
+const PARLOR_INPUT: &str = "input-day9.txt";
 const MOST_COMMON_COUNT: usize = 3;
 const LEAST_COMMON_COUNT: usize = 3;
 const MICROWAVE_PRESSES: usize = 3;
@@ -47,6 +48,8 @@ const OPTIONS: &[(&str, &str, Solver)] = &[
     ("Day 7 - Lava Flows, X Coordinates", LAVA_INPUT, |input| lava_location(input, X_TARGET)),
     ("Day 8 - Word Pass, Password", WORD_PASS_INPUT, |input| word_pass(input, 0)),
     ("Day 8 - Word Pass, Password (Offset)", WORD_PASS_INPUT, |input| word_pass(input, WORD_PASS_OFFSET)),
+    ("Day 9 - Peaceful Parlor, Trace Print Time", PARLOR_INPUT, |input| parlor_traces(input, false)),
+    ("Day 9 - Peaceful Parlor, Trace Print Time (Single Circuit)", PARLOR_INPUT, |input| parlor_traces(input, true)),
 ];
 
 fn common_ids_product(input: &[u8], most: bool, k: usize) -> Result<Answer, Box<dyn Error>> {
@@ -358,6 +361,84 @@ fn word_pass(input: &[u8], offset: u128) -> Result<Answer, Box<dyn Error>> {
         seed[i as usize] as char
     }).collect();
     Ok(Answer::Text(out))
+}
+
+fn parlor_traces(input: &[u8], single_circuit: bool) -> Result<Answer, Box<dyn Error>> {
+    const COST: [u8; 16] = [0, 0, 0, 11, 0, 2, 5, 0, 0, 13, 3, 0, 7, 0, 0, 0];
+    const INVALID: u8 = u8::MAX;
+    const COMPLETE: [u8; 256] = {
+        let (mut t, mut s) = ([INVALID; 256], 0);
+        while s < 255 {
+            let (o, c) = ((s & 15) as u8, (s >> 4) as u8);
+            t[s] = if o & c != 0 || o.count_ones() > 2 || c.count_ones() > 2 { INVALID }
+                else if o.count_ones() == 2 { o | ((o ^ 15) << 4) }
+                else if c.count_ones() == 2 { (c ^ 15) | (c << 4) } else { s as u8 };
+            s += 1;
+        }
+        t
+    };
+    let (mut edges, mut w) = (Vec::with_capacity(input.len() + 300), 0);
+    for row in input.trim_ascii_end().split(|&b| b == b'\n').map(|r| r.strip_suffix(b"\r").unwrap_or(r)) {
+        if w == 0 { w = row.len(); edges.resize(w + 1, INVALID); }
+        if w == 0 || row.len() != w { return Err("expected a non-empty rectangular mainboard".into()); }
+        edges.extend(row.iter().map(|&t| match t {
+            b'.' => 0, b'#' => INVALID, b'|' => 10, b'-' => 5,
+            b'F' => 9, b'7' => 3, b'L' => 12, b'J' => 6, _ => 0xFE,
+        }).chain([INVALID]));
+    }
+    if edges.contains(&0xFE) { return Err("invalid mainboard tile".into()); }
+    let (stride, end, mut paths) = (w + 1, edges.len(), 0);
+    edges.resize(end + stride, INVALID);
+    for i in stride..end {
+        if edges[i] == INVALID { continue; }
+        paths += 1;
+        edges[i] |= (edges[i] | ((edges[i - stride] & 4) | (edges[i + 1] & 8)) >> 2
+            | (((edges[i + stride] & 1) | (edges[i - 1] & 2)) << 2)) << 4;
+    }
+    for e in &mut edges[stride..end] { if *e != INVALID { *e &= 0xF0; } }
+    if paths == 0 { return Err("mainboard has no traces".into()); }
+    fn solve(
+        mut edges: Vec<u8>, mut ends: Vec<u32>, mut paths: usize,
+        mut pending: Vec<(usize, u8)>, mut scan: std::ops::Range<usize>, stride: usize, single_circuit: bool,
+    ) -> Option<Vec<u8>> {
+        let offsets = [stride.wrapping_neg(), 1, stride, usize::MAX];
+        while let Some((i, add)) = pending.pop().or_else(|| scan.by_ref().rev().find(|&i| COMPLETE[edges[i] as usize] != edges[i]).map(|i| (i, 0))) {
+            let next = COMPLETE[(edges[i] | add) as usize];
+            if next == INVALID { return None; }
+            let mut changes = next ^ edges[i];
+            edges[i] = next;
+            while changes != 0 {
+                let dir = changes.trailing_zeros();
+                changes ^= 1 << dir;
+                let j = i.wrapping_add(offsets[(dir & 3) as usize]);
+                edges[j] |= 1u8 << (dir ^ 2);
+                let nj = COMPLETE[edges[j] as usize];
+                if nj == INVALID { return None; }
+                if nj != edges[j] && j >= scan.end { pending.push((j, 0)); }
+                if !single_circuit || dir >= 4 { continue; }
+                let (a, b) = (ends[i] as usize, ends[j] as usize);
+                paths -= 1;
+                if a == j { if paths != 0 { return None; } continue; }
+                (ends[a], ends[b]) = (b as u32, a as u32);
+                if paths > 1 {
+                    let (lo, hi) = (a.min(b), a.max(b));
+                    let close = if hi - lo == 1 { 0x20 } else if hi - lo == stride { 0x40 } else { 0 };
+                    if close != 0 && edges[lo] & (close | close >> 4) == 0 { pending.push((lo, close)); }
+                }
+            }
+        }
+        if !single_circuit || paths == 0 { return Some(edges); }
+        let i = edges.iter().position(|&s| (s | s.rotate_left(4)) != INVALID)?;
+        let bit = 1u8 << (15 & !(edges[i] | (edges[i] >> 4))).trailing_zeros();
+        solve(edges.clone(), ends.clone(), paths, vec![(i, bit)], 0..0, stride, true)
+            .or_else(|| solve(edges, ends, paths, vec![(i, bit << 4)], 0..0, stride, true))
+    }
+    let ends = if single_circuit { (0..(end + stride) as u32).collect() } else { Vec::new() };
+    let edges = solve(edges, ends, paths, Vec::new(), stride..end, stride, single_circuit)
+        .ok_or("mainboard has no valid trace layout")?;
+    Ok(Answer::Num(edges[stride..end].chunks_exact(stride).enumerate().flat_map(|(r, row)| {
+        row.iter().enumerate().map(move |(c, &t)| u128::from(COST[(t & 15) as usize]) * (1 + r as u128 + 1000 * c as u128))
+    }).sum()))
 }
 
 fn main() -> Result<(), Box<dyn Error>> {
